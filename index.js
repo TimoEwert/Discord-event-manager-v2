@@ -1,7 +1,7 @@
 // ==========================================
-// Projekt: Shugo-Eventplaner (Version 9.0)
+// Projekt: Shugo-Eventplaner (Version 9.1)
 // Beschreibung: PostgreSQL-Persistenz (Railway), Gruppe (max. 5) vs. Raid (max. 10),
-// Reserve-System mit Nachrück-Benachrichtigung, DM-Wizard, Erinnerungen,
+// Aufstellung mit Rollen-Plätzen je Gruppe (Tank/Heiler/Support), Reserve-System mit Nachrück-Benachrichtigung, DM-Wizard, Erinnerungen,
 // Event-Verwaltung (Zeit/Text ändern, Teilnehmer entfernen, Ping, Absage),
 // Live-Dashboard pro Server & Auto-Delete (Europe/Berlin).
 // Code by Cyrill
@@ -35,13 +35,17 @@ const {
     EVENT_TYPES,
     PREDEFINED_GROUP_TITLES,
     PREDEFINED_RAID_TITLES,
+    SETUP_PRESETS,
+    ROLES,
+    GROUP_SIZE,
     findClass
 } = require('./src/config');
+const { presetById, parseCustomSetup, setupText, setupSummary, signupRole } = require('./src/roster');
 const { parseEventTime, formatBerlin, formatInput, discordTimestamp, MINUTE } = require('./src/time');
 const { createDb } = require('./src/db');
 const {
     splitRoster,
-    classLabel,
+    signupLabel,
     buildEventEmbed,
     buildEventComponents,
     buildDashboardEmbed,
@@ -229,7 +233,7 @@ const commands = require('./src/commands');
 // ==========================================
 // DM-Wizard
 // ==========================================
-const STEP_TIME_TEXT = '🕒 **Schritt 3/4:** Wann findet das Event statt?\n'
+const STEP_TIME_TEXT = '🕒 **Schritt 4/5:** Wann findet das Event statt?\n'
     + '*(z.B. `25.10.2026 20:00`, `25.10. 20:00`, `heute 20:00`, `morgen 19:30`, `Freitag 20 Uhr` – Zeitzone: Deutschland)*';
 
 function cancelRow() {
@@ -262,7 +266,7 @@ async function startWizard(interaction) {
 
     try {
         await interaction.user.send({
-            content: `🎯 **Schritt 1/4:** Neues Event für <#${targetChannel.id}>.\nMöchtest du eine **Gruppe (max. 5 Member)** oder einen **Raid (max. 10 Member)** planen?\n*(Du kannst jederzeit „abbrechen“ schreiben.)*`,
+            content: `🎯 **Schritt 1/5:** Neues Event für <#${targetChannel.id}>.\nMöchtest du eine **Gruppe (max. 5 Member)** oder einen **Raid (max. 10 Member)** planen?\n*(Du kannst jederzeit „abbrechen“ schreiben.)*`,
             components: [typeRow]
         });
     } catch {
@@ -293,6 +297,7 @@ async function publishEvent(message, session) {
         time: formatBerlin(startTimestamp),
         eventType,
         maxMembers: EVENT_TYPES[eventType].maxMembers,
+        roleSetup: session.roleSetup || null,
         bgImage: session.bgImage || null,
         creator: `<@${userId}>`,
         creatorId: userId,
@@ -319,7 +324,7 @@ async function publishEvent(message, session) {
 
     const typeLabel = eventType === 'raid' ? 'Raid' : 'Gruppen-Event';
     await message.reply({
-        content: `✅ Dein ${typeLabel} **"${ev.title}"** (${ev.time}, max. ${ev.maxMembers} Member) wurde im Kanal veröffentlicht!\n`
+        content: `✅ Dein ${typeLabel} **"${ev.title}"** (${ev.time}, max. ${ev.maxMembers} Member, ${setupSummary(ev)}) wurde im Kanal veröffentlicht!\n`
             + 'Zeit, Titel und Beschreibung kannst du später über **⚙️ Verwalten** am Event ändern.'
             + (saved ? '' : '\n⚠️ Achtung: Das Event konnte nicht in der Datenbank gespeichert werden und geht bei einem Neustart verloren.'),
         components: [adminRow]
@@ -356,7 +361,7 @@ async function handleWizardMessage(message) {
         session.step = 'INPUT_DESC';
         return message.reply({
             content: `✅ Termin: **${formatBerlin(parsed.timestamp)}** (${discordTimestamp(parsed.timestamp, 'R')})\n\n`
-                + `📝 **Schritt 4/4:** Schreib noch eine kurze Beschreibung oder Taktik in den Chat (oder \`-\` für keine):`,
+                + `📝 **Schritt 5/5:** Schreib noch eine kurze Beschreibung oder Taktik in den Chat (oder \`-\` für keine):`,
             components: [cancelRow()]
         });
     }
@@ -441,7 +446,7 @@ async function handleCommand(interaction) {
                     status = reserveIndex >= 0
                         ? `⏳ Reserve Platz ${reserveIndex + 1}`
                         : `✅ Aufstellung (${main.length}/${ev.maxMembers})`;
-                    status = `${signup.emoji} ${classLabel(signup.className)} · ${status}`;
+                    status = `${signup.emoji} ${signupLabel(signup)} · ${status}`;
                     if (isCreator) status += ' · 👑';
                 }
                 lines.push(`**${ev.title}** – ${eventWhen(ev)}\n　└ ${status} · [Zum Event](${eventLink(ev, id)})`);
@@ -462,13 +467,17 @@ async function handleClassSelect(interaction) {
         return interaction.reply({ content: '❌ Event nicht gefunden (evtl. bereits beendet oder gelöscht).', flags: EPHEMERAL });
     }
 
-    const selectedClass = interaction.values[0];
+    // Wert "Klasse" oder "Klasse|rolle" (z.B. "Kantor|heal")
+    const [selectedClass, selectedRole] = interaction.values[0].split('|');
     const cls = findClass(selectedClass);
+    const role = cls && selectedRole && (cls.altRoles || []).includes(selectedRole) ? selectedRole : null;
     const existing = ev.signups.get(interaction.user.id);
+    const before = mainIds(ev);
     const entry = {
         tag: `<@${interaction.user.id}>`,
         className: cls ? cls.name : selectedClass,
         emoji: cls ? cls.emoji : '📌',
+        role,
         joinedAt: existing ? existing.joinedAt : Date.now()
     };
 
@@ -478,16 +487,23 @@ async function handleClassSelect(interaction) {
     await interaction.update({ embeds: [buildEventEmbed(ev)], components: buildEventComponents() });
     scheduleDashboardUpdate();
 
-    const { reserve } = splitRoster(ev);
+    const { main, reserve, max } = splitRoster(ev);
     const reserveIndex = reserve.findIndex(([uid]) => uid === interaction.user.id);
-    const label = classLabel(entry.className);
-    const text = existing
-        ? `🔁 Klasse geändert auf ${entry.emoji} **${label}**.`
-        : reserveIndex >= 0
-            ? `⏳ Die Aufstellung ist voll – du stehst als ${entry.emoji} **${label}** auf der **Reserve (Platz ${reserveIndex + 1})**. Ich schreibe dir, wenn du nachrückst.`
-            : `✅ Angemeldet als ${entry.emoji} **${label}**.`
-                + (REMINDER_MINUTES > 0 ? ` Ich erinnere dich ${REMINDER_MINUTES} Min. vor Start per DM.` : '');
+    const label = signupLabel(entry);
+    const why = main.length < max ? ` – die Plätze für **${ROLES[signupRole(entry)].label}** sind belegt` : ' – die Aufstellung ist voll';
+    let text;
+    if (reserveIndex >= 0) {
+        text = `${existing ? `🔁 Klasse geändert auf ${entry.emoji} **${label}**.\n` : ''}`
+            + `⏳ Du stehst als ${entry.emoji} **${label}** auf der **Reserve (Platz ${reserveIndex + 1})**${why}. Ich schreibe dir, wenn du nachrückst.`;
+    } else if (existing) {
+        text = `🔁 Klasse geändert auf ${entry.emoji} **${label}**.`;
+    } else {
+        text = `✅ Angemeldet als ${entry.emoji} **${label}**.`
+            + (REMINDER_MINUTES > 0 ? ` Ich erinnere dich ${REMINDER_MINUTES} Min. vor Start per DM.` : '');
+    }
     await interaction.followUp({ content: text, flags: EPHEMERAL }).catch(() => null);
+    // Durch einen Rollenwechsel kann jemand anderes nachrücken
+    if (existing) await notifyPromotions(messageId, ev, before);
 }
 
 async function handleDecline(interaction) {
@@ -695,6 +711,85 @@ async function handleModal(interaction) {
     }
 }
 
+function setupStepPayload(session, prefix = '') {
+    const isRaid = session.eventType === 'raid';
+    const groups = Math.ceil(EVENT_TYPES[session.eventType].maxMembers / GROUP_SIZE);
+    const head = isRaid
+        ? `✅ Modus gewählt: **⚔️ Raid (max. ${EVENT_TYPES.raid.maxMembers} Member = ${groups} Gruppen à ${GROUP_SIZE})**`
+        : `✅ Modus gewählt: **👥 Gruppe (max. ${EVENT_TYPES.group.maxMembers} Member)**`;
+    const presetLines = SETUP_PRESETS.map(p => `${p.emoji} **${p.label}:** ${setupText(p.perGroup)}`);
+    const row = new ActionRowBuilder().addComponents(
+        ...SETUP_PRESETS.map(p => new ButtonBuilder()
+            .setCustomId(`wizard_setup_${p.id}`)
+            .setLabel(p.label)
+            .setEmoji(p.emoji)
+            .setStyle(p.id === 'standard' ? ButtonStyle.Success : ButtonStyle.Primary)),
+        new ButtonBuilder().setCustomId('wizard_setup_custom').setLabel('Eigene…').setEmoji('✏️').setStyle(ButtonStyle.Secondary)
+    );
+    return {
+        content: `${prefix}${head}\n\n🧩 **Schritt 2/5:** Wie soll die Aufstellung ${isRaid ? '**je Gruppe**' : 'der Gruppe'} aussehen?\n`
+            + presetLines.join('\n')
+            + '\n*Freie Plätze kann jede Rolle belegen. Wer sich anmeldet, wenn die Plätze seiner Rolle voll sind, kommt auf die Reserve.*',
+        components: [row, cancelRow()]
+    };
+}
+
+function customSetupModal() {
+    const field = (role, value) => new ActionRowBuilder().addComponents(
+        new TextInputBuilder()
+            .setCustomId(role)
+            .setLabel(`${ROLES[role].label} je Gruppe`)
+            .setStyle(TextInputStyle.Short)
+            .setRequired(false)
+            .setMaxLength(1)
+            .setPlaceholder('0')
+            .setValue(value)
+    );
+    return new ModalBuilder()
+        .setCustomId('wizard_setup_modal')
+        .setTitle(`Eigene Aufstellung (${GROUP_SIZE} Plätze je Gruppe)`)
+        .addComponents(field('tank', '1'), field('heal', '1'), field('support', '0'), field('dd', '0'));
+}
+
+function titleStepPayload(session) {
+    const isRaid = session.eventType === 'raid';
+    const optionsList = isRaid ? PREDEFINED_RAID_TITLES : PREDEFINED_GROUP_TITLES;
+    const titleSelect = new StringSelectMenuBuilder()
+        .setCustomId('wizard_title_select')
+        .setPlaceholder(isRaid ? 'Wähle einen Raid aus (max. 10 Member)...' : 'Wähle ein Gruppen-Event aus (max. 5 Member)...')
+        .addOptions(optionsList.map(item =>
+            new StringSelectMenuOptionBuilder()
+                .setLabel(item.label)
+                .setValue(item.value)
+                .setDescription(item.description)
+                .setEmoji(item.emoji)
+        ));
+    const summary = setupSummary({ eventType: session.eventType, maxMembers: EVENT_TYPES[session.eventType].maxMembers, roleSetup: session.roleSetup });
+    return {
+        content: `✅ Aufstellung: **${summary}**\n\n📌 **Schritt 3/5:** ${isRaid ? 'Welchen Raid möchtest du planen?' : 'Welches Gruppen-Event möchtest du planen?'}`,
+        components: [new ActionRowBuilder().addComponents(titleSelect), cancelRow()]
+    };
+}
+
+async function handleSetupModal(interaction) {
+    const session = wizardSessions.get(interaction.user.id);
+    if (!session || session.step !== 'SELECT_SETUP') {
+        return interaction.reply({ content: '⌛ Diese Event-Erstellung ist abgelaufen. Starte sie mit `/event-create` neu.' });
+    }
+    touchSession(session);
+    const values = {};
+    for (const role of Object.keys(ROLES)) {
+        try { values[role] = interaction.fields.getTextInputValue(role); } catch { values[role] = ''; }
+    }
+    const parsed = parseCustomSetup(values);
+    if (!parsed.ok) {
+        return interaction.reply(setupStepPayload(session, `❌ ${parsed.error} Bitte wähle erneut.\n\n`));
+    }
+    session.roleSetup = parsed.setup;
+    session.step = 'SELECT_TITLE';
+    return interaction.reply(titleStepPayload(session));
+}
+
 async function handleWizardInteraction(interaction) {
     const session = wizardSessions.get(interaction.user.id);
     if (!session) {
@@ -710,33 +805,30 @@ async function handleWizardInteraction(interaction) {
         return interaction.update({ content: '🛑 Event-Erstellung abgebrochen.', components: [] });
     }
 
-    // Schritt 1/4: Gruppe oder Raid
+    // Schritt 1/5: Gruppe oder Raid
     if (interaction.customId === 'wizard_type_group' || interaction.customId === 'wizard_type_raid') {
         const isRaid = interaction.customId === 'wizard_type_raid';
         session.eventType = isRaid ? 'raid' : 'group';
-        session.step = 'SELECT_TITLE';
-
-        const optionsList = isRaid ? PREDEFINED_RAID_TITLES : PREDEFINED_GROUP_TITLES;
-        const titleSelect = new StringSelectMenuBuilder()
-            .setCustomId('wizard_title_select')
-            .setPlaceholder(isRaid ? 'Wähle einen Raid aus (max. 10 Member)...' : 'Wähle ein Gruppen-Event aus (max. 5 Member)...')
-            .addOptions(optionsList.map(item =>
-                new StringSelectMenuOptionBuilder()
-                    .setLabel(item.label)
-                    .setValue(item.value)
-                    .setDescription(item.description)
-                    .setEmoji(item.emoji)
-            ));
-
-        return interaction.update({
-            content: isRaid
-                ? '✅ Modus gewählt: **⚔️ Raid (max. 10 Member)**\n\n📌 **Schritt 2/4:** Welchen Raid möchtest du planen?'
-                : '✅ Modus gewählt: **👥 Gruppe (max. 5 Member)**\n\n📌 **Schritt 2/4:** Welches Gruppen-Event möchtest du planen?',
-            components: [new ActionRowBuilder().addComponents(titleSelect), cancelRow()]
-        });
+        session.step = 'SELECT_SETUP';
+        return interaction.update(setupStepPayload(session));
     }
 
-    // Schritt 2/4: Titel
+    // Schritt 2/5: Aufstellung (Vorlage oder eigene)
+    if (interaction.customId.startsWith('wizard_setup_')) {
+        if (session.step !== 'SELECT_SETUP') return interaction.update({ content: 'ℹ️ Dieser Schritt ist schon erledigt.', components: [] });
+        const id = interaction.customId.slice('wizard_setup_'.length);
+
+        if (id === 'custom') {
+            return interaction.showModal(customSetupModal());
+        }
+        const preset = presetById(id);
+        if (!preset) return interaction.update(setupStepPayload(session));
+        session.roleSetup = preset.perGroup ? { ...preset.perGroup } : null;
+        session.step = 'SELECT_TITLE';
+        return interaction.update(titleStepPayload(session));
+    }
+
+    // Schritt 3/5: Titel
     if (interaction.customId === 'wizard_title_select') {
         const selectedVal = interaction.values[0];
         const sourceList = session.eventType === 'raid' ? PREDEFINED_RAID_TITLES : PREDEFINED_GROUP_TITLES;
@@ -772,7 +864,10 @@ async function handleCreatorDelete(interaction) {
 async function handleInteraction(interaction) {
     if (interaction.isChatInputCommand()) return handleCommand(interaction);
 
-    if (interaction.isModalSubmit()) return handleModal(interaction);
+    if (interaction.isModalSubmit()) {
+        if (interaction.customId === 'wizard_setup_modal') return handleSetupModal(interaction);
+        return handleModal(interaction);
+    }
 
     if (interaction.isUserSelectMenu() && interaction.customId.startsWith('manage_kick_select:')) {
         return handleKickSelect(interaction);
@@ -850,7 +945,7 @@ async function sendReminders(messageId, ev) {
     const { main, reserve } = splitRoster(ev);
     const link = eventLink(ev, messageId);
     for (const [userId, s] of main) {
-        await sendDm(userId, `⏰ **Erinnerung:** **${ev.title}** startet ${discordTimestamp(ev.startTimestamp, 'R')} (${discordTimestamp(ev.startTimestamp, 't')}).\nDu bist dabei als ${s.emoji} **${classLabel(s.className)}**.\n${link}`);
+        await sendDm(userId, `⏰ **Erinnerung:** **${ev.title}** startet ${discordTimestamp(ev.startTimestamp, 'R')} (${discordTimestamp(ev.startTimestamp, 't')}).\nDu bist dabei als ${s.emoji} **${signupLabel(s)}**.\n${link}`);
     }
     for (const [index, [userId]] of reserve.entries()) {
         await sendDm(userId, `⏰ **${ev.title}** startet ${discordTimestamp(ev.startTimestamp, 'R')}. Du stehst auf der **Reserve (Platz ${index + 1})** – halte dich bereit!\n${link}`);
