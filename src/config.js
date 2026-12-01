@@ -23,7 +23,7 @@ const WIZARD_TIMEOUT_MINUTES = intFromEnv('WIZARD_TIMEOUT_MINUTES', 30);
 
 // Bilder liegen im GitHub-Repo; bei einem Fork kann die Basis-URL umgestellt werden
 const IMAGE_BASE_URL = (process.env.IMAGE_BASE_URL
-    || 'https://raw.githubusercontent.com/TimoEwert/Discord-Shugo-Eventplaner/main/images').replace(/\/+$/, '');
+    || 'https://raw.githubusercontent.com/TimoEwert/Discord-event-manager-v2/main/images').replace(/\/+$/, '');
 
 const img = (file) => `${IMAGE_BASE_URL}/${file}`;
 
