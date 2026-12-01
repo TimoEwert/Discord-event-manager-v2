@@ -2,6 +2,12 @@
 // PostgreSQL Persistenz (Schema, Migration, Laden, Speichern, Löschen)
 // ==========================================
 const { AUTO_DELETE_DELAY_MINUTES } = require('./config');
+const { normalizeSetup } = require('./roster');
+
+function parseSetup(raw) {
+    if (!raw) return null;
+    try { return normalizeSetup(typeof raw === 'string' ? JSON.parse(raw) : raw); } catch { return null; }
+}
 
 function createDb(pool) {
     async function ensureSchema() {
@@ -48,6 +54,10 @@ function createDb(pool) {
             );
         `);
 
+        // v9.1: Aufstellung (Rollen-Plätze je Gruppe, JSON) + gewählte Rolle je Anmeldung (z.B. Kantor als Heiler)
+        await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS role_setup TEXT;`);
+        await pool.query(`ALTER TABLE event_signups ADD COLUMN IF NOT EXISTS role TEXT;`);
+
         await pool.query(`CREATE INDEX IF NOT EXISTS idx_events_expire ON events(expire_timestamp);`);
         await pool.query(`CREATE INDEX IF NOT EXISTS idx_signups_event_joined ON event_signups(event_id, joined_at);`);
     }
@@ -75,6 +85,7 @@ function createDb(pool) {
                 eventType: row.event_type || 'group',
                 maxMembers: Number(row.max_members) || 5,
                 bgImage: row.bg_image || null,
+                roleSetup: parseSetup(row.role_setup), // alte Events: null = ohne Rollenvorgabe
                 creator: row.creator,
                 creatorId: row.creator_id,
                 channelId: row.channel_id,
@@ -95,6 +106,7 @@ function createDb(pool) {
                     tag: row.tag,
                     className: row.class_name,
                     emoji: row.emoji,
+                    role: row.role || null,
                     joinedAt: Number(row.joined_at)
                 });
             }
@@ -114,12 +126,13 @@ function createDb(pool) {
             `INSERT INTO events (
                 message_id, guild_id, channel_id, title, description, event_time,
                 event_type, max_members, bg_image, creator, creator_id, expire_timestamp,
-                start_timestamp, reminder_sent
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+                start_timestamp, reminder_sent, role_setup
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
             [
                 messageId, ev.guildId, ev.channelId, ev.title, ev.description || '', ev.time,
                 ev.eventType, ev.maxMembers, ev.bgImage, ev.creator, ev.creatorId, ev.expireTimestamp,
-                ev.startTimestamp, Boolean(ev.reminderSent)
+                ev.startTimestamp, Boolean(ev.reminderSent),
+                ev.roleSetup ? JSON.stringify(ev.roleSetup) : null
             ]
         );
     }
@@ -141,11 +154,11 @@ function createDb(pool) {
 
     async function upsertSignup(eventId, userId, s) {
         await pool.query(
-            `INSERT INTO event_signups (event_id, user_id, tag, class_name, emoji, joined_at)
-             VALUES ($1, $2, $3, $4, $5, $6)
+            `INSERT INTO event_signups (event_id, user_id, tag, class_name, emoji, joined_at, role)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
              ON CONFLICT (event_id, user_id)
-             DO UPDATE SET tag = EXCLUDED.tag, class_name = EXCLUDED.class_name, emoji = EXCLUDED.emoji`,
-            [eventId, userId, s.tag, s.className, s.emoji, s.joinedAt]
+             DO UPDATE SET tag = EXCLUDED.tag, class_name = EXCLUDED.class_name, emoji = EXCLUDED.emoji, role = EXCLUDED.role`,
+            [eventId, userId, s.tag, s.className, s.emoji, s.joinedAt, s.role || null]
         );
     }
 
