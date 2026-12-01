@@ -9,8 +9,9 @@ const {
     ButtonBuilder,
     ButtonStyle
 } = require('discord.js');
-const { VERSION, EVENT_TYPES, CLASSES, ROLES, findClass } = require('./config');
+const { VERSION, EVENT_TYPES, CLASSES, ROLES, GROUP_SIZE, findClass } = require('./config');
 const { discordTimestamp } = require('./time');
+const { signupRole, sortedSignups, assignRoster, openRoleSlots, setupSummary, ROLE_ORDER } = require('./roster');
 
 const FIELD_LIMIT = 1024;
 const DESCRIPTION_LIMIT = 4096;
@@ -39,23 +40,19 @@ function typeInfo(ev) {
 }
 
 function getSortedSignups(ev) {
-    return Array.from(ev.signups.entries())
-        .sort((a, b) => (a[1].joinedAt || 0) - (b[1].joinedAt || 0));
+    return sortedSignups(ev);
 }
 
-/** Teilt die Anmeldungen in Hauptkader und Reserve (nach Anmeldezeitpunkt). */
+/** Teilt die Anmeldungen in Aufstellung (ggf. nach Gruppen/Rollen) und Reserve. */
 function splitRoster(ev) {
-    const max = ev.maxMembers || typeInfo(ev).maxMembers;
-    const sorted = getSortedSignups(ev);
-    return { main: sorted.slice(0, max), reserve: sorted.slice(max), max };
+    return assignRoster(ev);
 }
 
 /** z.B. "🛡️ 1 Tank · ❤️ 1 Heiler · ⚔️ 3 DD" */
 function compositionText(entries) {
     const counts = {};
     for (const [, s] of entries) {
-        const cls = findClass(s.className);
-        const role = cls ? cls.role : 'dd';
+        const role = signupRole(s);
         counts[role] = (counts[role] || 0) + 1;
     }
     return Object.keys(ROLES)
@@ -64,13 +61,25 @@ function compositionText(entries) {
         .join(' · ');
 }
 
-/** Hinweise auf fehlende Rollen im Hauptkader. */
-function missingRoles(mainEntries) {
-    const roles = new Set(mainEntries.map(([, s]) => (findClass(s.className) || {}).role));
+/** Hinweise auf fehlende Rollen: mit Vorgabe die offenen Rollen-Plätze, sonst Tank/Heiler. */
+function missingRoles(roster) {
+    if (roster.groups) {
+        const open = openRoleSlots(roster.groups);
+        return ROLE_ORDER.filter(r => open[r]).map(r => `${open[r]} ${ROLES[r].label}`);
+    }
+    const roles = new Set(roster.main.map(([, s]) => signupRole(s)));
     const missing = [];
     if (!roles.has('tank')) missing.push('Tank');
     if (!roles.has('heal')) missing.push('Heiler');
     return missing;
+}
+
+/** Klasse + gewählte Rolle, falls sie von der Standardrolle abweicht (z.B. "Kantor (Heiler)"). */
+function signupLabel(s) {
+    const cls = findClass(s.className);
+    const role = signupRole(s);
+    const label = classLabel(s.className);
+    return cls && cls.role !== role ? `${label} als ${ROLES[role].label}` : label;
 }
 
 function classLabel(name) {
@@ -85,14 +94,25 @@ function timeText(ev) {
     return ev.time || '—';
 }
 
+function memberLine([, s]) {
+    return `${s.emoji} **${signupLabel(s)}**: ${s.tag}`;
+}
+
+/** Zeilen einer Gruppe: Mitglieder + offene Plätze. */
+function groupLines(group) {
+    const lines = group.members.map(memberLine);
+    for (const role of ROLE_ORDER) {
+        for (let i = 0; i < group.open[role]; i++) lines.push(`▫️ *${ROLES[role].icon} ${ROLES[role].label} frei*`);
+    }
+    const free = group.open.free;
+    if (free > 0) lines.push(`▫️ *${free} ${free === 1 ? 'Platz' : 'Plätze'} frei (jede Rolle)*`);
+    return lines;
+}
+
 function buildEventEmbed(ev) {
     const info = typeInfo(ev);
-    const { main, reserve, max } = splitRoster(ev);
-
-    const mainLines = main.map(([, s]) => `${s.emoji} **${classLabel(s.className)}**: ${s.tag}`);
-    const free = max - main.length;
-    if (main.length > 0 && free > 0) mainLines.push(`▫️ *${free} ${free === 1 ? 'Platz' : 'Plätze'} frei*`);
-    const mainText = main.length === 0 ? '*Noch keine Anmeldungen*' : joinLines(mainLines, FIELD_LIMIT);
+    const roster = splitRoster(ev);
+    const { main, reserve, max, groups } = roster;
 
     const embed = new EmbedBuilder()
         .setTitle(truncate(`📅 ${info.label}: ${ev.title}`, 256))
@@ -103,21 +123,36 @@ function buildEventEmbed(ev) {
 
     const fields = [
         { name: '🕒 Datum / Uhrzeit', value: timeText(ev), inline: true },
-        { name: '🎯 Modus', value: `${info.icon} ${info.label} (max. ${max})`, inline: true },
-        { name: '👑 Erstellt von', value: ev.creator, inline: true },
-        { name: `👥 Aufstellung (${main.length}/${max})`, value: mainText, inline: false }
+        { name: '🎯 Modus', value: `${info.icon} ${info.label} (max. ${max})\n🧩 ${setupSummary(ev)}`, inline: true },
+        { name: '👑 Erstellt von', value: ev.creator, inline: true }
     ];
 
+    if (groups) {
+        groups.forEach((g, i) => {
+            const name = groups.length > 1
+                ? `👥 Gruppe ${i + 1} (${g.members.length}/${GROUP_SIZE})`
+                : `👥 Aufstellung (${main.length}/${max})`;
+            fields.push({ name, value: joinLines(groupLines(g), FIELD_LIMIT), inline: false });
+        });
+    } else {
+        const mainLines = main.map(memberLine);
+        const free = max - main.length;
+        if (main.length > 0 && free > 0) mainLines.push(`▫️ *${free} ${free === 1 ? 'Platz' : 'Plätze'} frei*`);
+        const mainText = main.length === 0 ? '*Noch keine Anmeldungen*' : joinLines(mainLines, FIELD_LIMIT);
+        fields.push({ name: `👥 Aufstellung (${main.length}/${max})`, value: mainText, inline: false });
+    }
+
     if (main.length > 0) {
-        const missing = missingRoles(main);
+        const missing = missingRoles(roster);
         let comp = compositionText(main);
         if (missing.length > 0 && main.length < max) comp += `\n⚠️ Es fehlt noch: ${missing.join(', ')}`;
         fields.push({ name: '🧩 Zusammensetzung', value: truncate(comp, FIELD_LIMIT), inline: false });
     }
 
     if (reserve.length > 0) {
-        const reserveLines = reserve.map(([, s], i) => `${i + 1}. ${s.emoji} **${classLabel(s.className)}**: ${s.tag}`);
-        fields.push({ name: `⏳ Reserve (${reserve.length})`, value: joinLines(reserveLines, FIELD_LIMIT), inline: false });
+        const reserveLines = reserve.map((e, i) => `${i + 1}. ${memberLine(e)}`);
+        const hint = main.length < max ? ' – Plätze für diese Rollen belegt' : '';
+        fields.push({ name: `⏳ Reserve (${reserve.length})${hint}`, value: joinLines(reserveLines, FIELD_LIMIT), inline: false });
     }
 
     embed.addFields(fields)
@@ -127,17 +162,32 @@ function buildEventEmbed(ev) {
     return embed;
 }
 
+/** Optionen der Klassenauswahl; Klassen mit Zusatzrollen (Kantor) erscheinen mehrfach. Wert: "Klasse" oder "Klasse|rolle". */
+function classOptions() {
+    const options = [];
+    for (const c of CLASSES) {
+        const name = c.label || c.name;
+        options.push(new StringSelectMenuOptionBuilder()
+            .setLabel(c.altRoles ? `${name} (${ROLES[c.role].label})` : name)
+            .setValue(c.name)
+            .setEmoji(c.emoji)
+            .setDescription(ROLES[c.role].label));
+        for (const role of c.altRoles || []) {
+            options.push(new StringSelectMenuOptionBuilder()
+                .setLabel(`${name} als ${ROLES[role].label}`)
+                .setValue(`${c.name}|${role}`)
+                .setEmoji(c.emoji)
+                .setDescription(`${name} spielt ${ROLES[role].label}`));
+        }
+    }
+    return options;
+}
+
 function buildEventComponents() {
     const classSelect = new StringSelectMenuBuilder()
         .setCustomId('select_class')
         .setPlaceholder('Melde dich mit deiner Klasse an...')
-        .addOptions(CLASSES.map(c =>
-            new StringSelectMenuOptionBuilder()
-                .setLabel(c.label || c.name)
-                .setValue(c.name)
-                .setEmoji(c.emoji)
-                .setDescription(ROLES[c.role].label)
-        ));
+        .addOptions(classOptions());
 
     const declineButton = new ButtonBuilder()
         .setCustomId('event_decline')
@@ -215,6 +265,7 @@ module.exports = {
     splitRoster,
     compositionText,
     classLabel,
+    signupLabel,
     buildEventEmbed,
     buildEventComponents,
     buildDashboardEmbed,
