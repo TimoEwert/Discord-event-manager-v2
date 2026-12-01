@@ -1,0 +1,20 @@
+{
+  "name": "shugo-eventplaner",
+  "version": "3.0.0",
+  "description": "Shugo-Eventplaner - Event-Bot für Gruppen & Raids mit DM-Wizard, PostgreSQL, Reserve, Erinnerungen und Verwaltung",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "discord.js": "^14.19.0",
+    "pg": "^8.13.3"
+  },
+  "devDependencies": {
+    "pg-mem": "^3.0.14"
+  },
+  "engines": {
+    "node": ">=18.17"
+  }
+}
