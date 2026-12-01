@@ -6,10 +6,12 @@ Discord-Bot zum Planen von **Gruppen (max. 5)** und **Raids (max. 10)**: Mitglie
 
 | Funktion | Beschreibung |
 |---|---|
-| **DM-Wizard** (`/event-create`) | Schritt für Schritt per Direktnachricht: Modus → Inhalt/Dungeon → Termin → Beschreibung. Mit „Abbrechen“-Knopf oder Text `abbrechen`. |
+| **DM-Wizard** (`/event-create`) | Schritt für Schritt per Direktnachricht: Modus → Aufstellung → Inhalt/Dungeon → Termin → Beschreibung. Mit „Abbrechen“-Knopf oder Text `abbrechen`. |
 | **Termin-Eingabe** | Versteht `25.10.2026 20:00`, `25.10. 20:00`, `heute 20:00`, `morgen 19:30`, `Freitag 20 Uhr`, `2026-10-25 20:00`. Ungültige Daten und Termine in der Vergangenheit werden abgelehnt. Die Zeitzone ist immer Deutschland, egal wo der Server läuft. |
 | **Discord-Zeitstempel** | Jeder sieht die Startzeit in seiner eigenen Zeitzone, dazu einen Countdown („in 3 Stunden“). |
 | **Anmeldung & Reserve** | Klasse wählen = anmelden, erneut wählen = Klasse wechseln (Platz bleibt). Nach der Anmeldung kommt eine private Rückmeldung: Aufstellung oder Reserve-Platz. |
+| **Aufstellung (Rollen)** | Beim Erstellen wird die Aufstellung je Gruppe gewählt: *Standard* (1 Tank · 1 Heiler · 3 frei), *Mit Support* (1 Tank · 1 Heiler · 1 Support · 2 frei), *Ohne Vorgabe* oder *Eigene…* (Anzahl Tank/Heiler/Support/DD je Gruppe). Ein Raid (10) besteht aus **2 Gruppen à 5**, jede mit eigenen Rollen-Plätzen. Freie Plätze kann jede Rolle belegen; ist für die eigene Rolle nichts mehr frei, geht es auf die Reserve. Vorlagen stehen in `src/config.js` (`SETUP_PRESETS`), die Verteilung in `src/roster.js`. |
+| **Kantor** | Zählt als Support, kann sich aber auch „als Heiler“ oder „als DD“ anmelden und belegt dann den passenden Platz. |
 | **Nachrücken** | Sagt jemand ab, rückt der erste Reservist nach und bekommt eine DM. |
 | **Zusammensetzung** | Zeigt Tanks, Heiler, Support und DDs an und warnt, wenn Tank oder Heiler fehlen. |
 | **Erinnerung** | DM an alle Angemeldeten X Minuten vor dem Start (Standard: 15). |
