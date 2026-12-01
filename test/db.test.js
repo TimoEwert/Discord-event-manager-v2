@@ -22,11 +22,13 @@ test('Migration einer v8-Datenbank und Laden alter Events', async () => {
 
     const ev = {
         guildId: 'g', channelId: 'c', title: 'Neu', description: '', time: 'Fr', eventType: 'raid', maxMembers: 10,
-        bgImage: null, creator: '<@2>', creatorId: '2', expireTimestamp: 5000, startTimestamp: 4000, reminderSent: false
+        bgImage: null, creator: '<@2>', creatorId: '2', expireTimestamp: 5000, startTimestamp: 4000, reminderSent: false,
+        roleSetup: { tank: 1, heal: 1 }
     };
     await db.insertEvent('new', ev);
     await db.upsertSignup('new', 'u1', { tag: '<@u1>', className: 'Templer', emoji: '🛡️', joinedAt: 1 });
     await db.upsertSignup('new', 'u1', { tag: '<@u1>', className: 'Kleriker', emoji: '❤️', joinedAt: 99 });
+    await db.upsertSignup('new', 'u2', { tag: '<@u2>', className: 'Kantor', emoji: '⚜️', role: 'heal', joinedAt: 5 });
     await db.setReminderSent('new', true);
     await db.updateEvent('new', { ...ev, title: 'Neu 2', reminderSent: true });
 
@@ -43,7 +45,10 @@ test('Migration einer v8-Datenbank und Laden alter Events', async () => {
     assert.equal(neu.title, 'Neu 2');
     assert.equal(neu.startTimestamp, 4000);
     assert.equal(neu.reminderSent, true);
-    assert.deepEqual(neu.signups.get('u1'), { tag: '<@u1>', className: 'Kleriker', emoji: '❤️', joinedAt: 1 });
+    assert.deepEqual(neu.signups.get('u1'), { tag: '<@u1>', className: 'Kleriker', emoji: '❤️', role: null, joinedAt: 1 });
+    assert.equal(neu.signups.get('u2').role, 'heal', 'gewählte Kantor-Rolle bleibt gespeichert');
+    assert.deepEqual(neu.roleSetup, { tank: 1, heal: 1 });
+    assert.equal(old.roleSetup, null, 'alte Events: ohne Rollenvorgabe');
     assert.deepEqual(dashboards.get('c'), { messageId: 'dash', guildId: 'g' });
 
     await db.deleteEvent('new');
