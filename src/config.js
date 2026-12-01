@@ -9,7 +9,7 @@ function intFromEnv(name, fallback) {
     return Number.isFinite(value) && value >= 0 ? value : fallback;
 }
 
-const VERSION = '9.0';
+const VERSION = '9.1';
 const TIMEZONE = 'Europe/Berlin';
 
 // Löschzeit in Minuten nach dem Event-Start
@@ -79,7 +79,19 @@ const CLASSES = [
     { name: 'Waldläufer', emoji: '🏹', role: 'dd' },
     { name: 'Beschwörer', emoji: '👻', role: 'dd' },
     { name: 'Kleriker', emoji: '❤️', role: 'heal' },
-    { name: 'Kantor', emoji: '⚜️', role: 'support' }
+    // Kantor ist eigentlich Support, kann aber auch als Heiler oder DD mitlaufen -> Rolle bei der Anmeldung wählbar
+    { name: 'Kantor', emoji: '⚜️', role: 'support', altRoles: ['heal', 'dd'] }
+];
+
+// Plätze pro Gruppe. Ein Raid besteht aus mehreren Gruppen (10 Spieler = 2 Gruppen à 5).
+const GROUP_SIZE = 5;
+
+// Aufstellungs-Vorlagen beim Erstellen (Plätze je Gruppe; nicht vergebene Plätze sind frei für jede Rolle).
+// perGroup: null = keine Rollenvorgabe (alle Plätze frei, nur Gesamtzahl zählt).
+const SETUP_PRESETS = [
+    { id: 'standard', label: 'Standard', emoji: '🛡️', perGroup: { tank: 1, heal: 1 } },
+    { id: 'support', label: 'Mit Support', emoji: '⚜️', perGroup: { tank: 1, heal: 1, support: 1 } },
+    { id: 'free', label: 'Ohne Vorgabe', emoji: '🎲', perGroup: null }
 ];
 
 function findClass(name) {
@@ -98,5 +110,7 @@ module.exports = {
     PREDEFINED_RAID_TITLES,
     ROLES,
     CLASSES,
+    GROUP_SIZE,
+    SETUP_PRESETS,
     findClass
 };
