@@ -115,9 +115,11 @@ test('kompletter Ablauf: Wizard, Anmeldung, Reserve, Verwaltung, Absage', async 
     // /event-create -> DM-Wizard
     let it = await fire(interaction('command', { commandName: 'event-create', userId: 'creator' }));
     assert.match(lastText(it), /Direktnachricht/);
-    assert.match(getUser('creator').dms[0], /Schritt 1\/4/);
+    assert.match(getUser('creator').dms[0], /Schritt 1\/5/);
 
     await fire(interaction('button', { customId: 'wizard_type_group', userId: 'creator' }));
+    it = await fire(interaction('button', { customId: 'wizard_setup_free', userId: 'creator' }));
+    assert.match(lastText(it), /Schritt 3\/5/);
     await fire(interaction('select', { customId: 'wizard_title_select', values: ['Draupnir Erkundung'], userId: 'creator' }));
     let replies = await dm('creator', 'gestern 20:00');
     assert.match(replies[0], /❌/);
@@ -187,4 +189,43 @@ test('kompletter Ablauf: Wizard, Anmeldung, Reserve, Verwaltung, Absage', async 
 
     const rows = await new memPg.Pool().query('SELECT count(*)::int AS n FROM events');
     assert.equal(rows.rows[0].n, 0);
+});
+
+test('Raid mit eigener Aufstellung, Kantor als Heiler, Rollenwechsel lässt Reserve nachrücken', async () => {
+    // Eigene Aufstellung: ungültig (zu viele Plätze), dann gültig
+    await fire(interaction('command', { commandName: 'event-create', userId: 'boss' }));
+    let it = await fire(interaction('button', { customId: 'wizard_type_raid', userId: 'boss' }));
+    assert.match(lastText(it), /2 Gruppen à 5/);
+    it = await fire(interaction('button', { customId: 'wizard_setup_custom', userId: 'boss' }));
+    assert.equal(it.out[0][0], 'modal');
+    const modal = (vals) => interaction('modal', { customId: 'wizard_setup_modal', userId: 'boss', fields: { getTextInputValue: (k) => vals[k] ?? '' } });
+    it = await fire(modal({ tank: '3', heal: '3' }));
+    assert.match(lastText(it), /nur 5 Plätze/);
+    it = await fire(modal({ tank: '1', heal: '1', dd: '3' }));
+    assert.match(lastText(it), /2 Gruppen à 1 Tank · 1 Heiler · 3 DD/);
+    await fire(interaction('select', { customId: 'wizard_title_select', values: ['Ludra'], userId: 'boss' }));
+    await dm('boss', 'morgen 21:00');
+    const replies = await dm('boss', '-');
+    assert.match(replies[0], /veröffentlicht/);
+
+    const eventMsg = channels.get('c1').sent.at(-1);
+    const embed = () => eventMsg.payload.embeds[0].toJSON();
+    assert.ok(embed().fields.some(f => f.name.startsWith('👥 Gruppe 2')));
+
+    const join = async (userId, value) => {
+        const x = await fire(interaction('select', { customId: 'select_class', values: [value], userId, message: eventMsg }));
+        eventMsg.payload = { ...eventMsg.payload, ...x.out[0][1] };
+        await new Promise(r => setTimeout(r, 5));
+        return x;
+    };
+    await join('k1', 'Kantor|heal');
+    await join('h1', 'Kleriker');
+    it = await join('h2', 'Kleriker'); // beide Heiler-Plätze belegt, keine freien Plätze -> Reserve
+    assert.match(lastText(it), /Reserve \(Platz 1\).*Heiler/s);
+    assert.match(embed().fields.find(f => f.name.startsWith('👥 Gruppe')).value, /Kantor als Heiler/);
+
+    // Kantor wechselt auf DD -> Heiler h2 rückt nach
+    it = await join('k1', 'Kantor|dd');
+    assert.match(lastText(it), /Klasse geändert/);
+    assert.match(getUser('h2').dms.join('\n'), /nachgerückt/);
 });
