@@ -142,9 +142,9 @@ function createDb(pool) {
         await pool.query(
             `UPDATE events SET
                 title = $2, description = $3, event_time = $4,
-                expire_timestamp = $5, start_timestamp = $6, reminder_sent = $7
+                expire_timestamp = $5, start_timestamp = $6, reminder_sent = $7, creator = $8
              WHERE message_id = $1`,
-            [messageId, ev.title, ev.description || '', ev.time, ev.expireTimestamp, ev.startTimestamp, Boolean(ev.reminderSent)]
+            [messageId, ev.title, ev.description || '', ev.time, ev.expireTimestamp, ev.startTimestamp, Boolean(ev.reminderSent), ev.creator]
         );
     }
 
