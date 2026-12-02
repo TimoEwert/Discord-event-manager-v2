@@ -142,6 +142,16 @@ test('kompletter Ablauf: Wizard, Anmeldung, Reserve, Verwaltung, Absage', async 
     assert.match(lastText(it), /Reserve \(Platz 1\)/);
     assert.match(embed().fields.find(f => f.name.startsWith('⏳')).name, /Reserve \(1\)/);
 
+    // Anzeigename statt nackter Nummer (Mitglied mit Server-Spitznamen)
+    const named = interaction('select', { customId: 'select_class', values: ['Templer'], userId: 'p9', message: eventMsg });
+    named.member = { displayName: 'Noryen | Heiko' };
+    it = await fire(named);
+    eventMsg.payload = { ...eventMsg.payload, ...it.out[0][1] };
+    const allValues = embed().fields.map(f => f.value).join('\n');
+    assert.match(allValues, /Noryen \\\| Heiko|Noryen \| Heiko/);
+    assert.doesNotMatch(allValues, /<@p9>/);
+    await fire(interaction('button', { customId: 'event_decline', userId: 'p9', message: eventMsg }));
+
     // Spieler p0 sagt ab -> p5 rückt nach und bekommt DM
     it = await fire(interaction('button', { customId: 'event_decline', userId: 'p0', message: eventMsg }));
     assert.match(getUser('p5').dms.join('\n'), /nachgerückt/);
