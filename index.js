@@ -24,7 +24,8 @@ const {
     ModalBuilder,
     TextInputBuilder,
     TextInputStyle,
-    EmbedBuilder
+    EmbedBuilder,
+    escapeMarkdown
 } = require('discord.js');
 
 const {
@@ -139,6 +140,55 @@ async function notifyPromotions(messageId, ev, beforeMainIds) {
     const promoted = mainIds(ev).filter(id => !beforeMainIds.includes(id));
     for (const userId of promoted) {
         await sendDm(userId, `🎉 Du bist bei **${ev.title}** (${eventWhen(ev)}) von der Reserve in die Aufstellung nachgerückt!\n${eventLink(ev, messageId)}`);
+    }
+}
+
+/**
+ * Anzeigename statt Erwähnung: Discord zeigt <@id> in Embeds nur dann als Namen,
+ * wenn der Client des Betrachters das Mitglied schon kennt – sonst erscheint die
+ * nackte Nummer. Darum steht im Embed der Server-Anzeigename als Text.
+ */
+function displayTag(memberOrUser, fallbackId) {
+    const name = memberOrUser
+        && (memberOrUser.displayName || memberOrUser.nickname || memberOrUser.globalName || memberOrUser.username
+            || (memberOrUser.user && (memberOrUser.user.globalName || memberOrUser.user.username)));
+    return name ? escapeMarkdown(String(name)) : `<@${fallbackId}>`;
+}
+
+async function fetchDisplayTag(guildId, userId) {
+    try {
+        const guilds = client.guilds;
+        const guild = guildId && guilds ? (guilds.cache.get(guildId) || await guilds.fetch(guildId).catch(() => null)) : null;
+        const member = guild ? await guild.members.fetch(userId).catch(() => null) : null;
+        if (member) return displayTag(member, userId);
+        const user = client.users ? await client.users.fetch(userId).catch(() => null) : null;
+        return displayTag(user, userId);
+    } catch {
+        return `<@${userId}>`;
+    }
+}
+
+const MENTION_ONLY = /^<@!?(\d+)>$/;
+
+/** Alte Einträge (nur <@id>) beim Start in Anzeigenamen umwandeln und Nachrichten auffrischen. */
+async function migrateMentionTags() {
+    for (const [messageId, ev] of activeEvents) {
+        let changed = false;
+        if (MENTION_ONLY.test(ev.creator || '') && ev.creatorId) {
+            const tag = await fetchDisplayTag(ev.guildId, ev.creatorId);
+            if (!MENTION_ONLY.test(tag)) {
+                ev.creator = tag; changed = true;
+                await dbSafe('Ersteller-Name speichern', () => db.updateEvent(messageId, ev));
+            }
+        }
+        for (const [userId, s] of ev.signups) {
+            if (!MENTION_ONLY.test(s.tag || '')) continue;
+            const tag = await fetchDisplayTag(ev.guildId, userId);
+            if (MENTION_ONLY.test(tag)) continue;
+            s.tag = tag; changed = true;
+            await dbSafe('Anmelde-Name speichern', () => db.upsertSignup(messageId, userId, s));
+        }
+        if (changed) await refreshEventMessage(messageId);
     }
 }
 
@@ -299,7 +349,7 @@ async function publishEvent(message, session) {
         maxMembers: EVENT_TYPES[eventType].maxMembers,
         roleSetup: session.roleSetup || null,
         bgImage: session.bgImage || null,
-        creator: `<@${userId}>`,
+        creator: await fetchDisplayTag(session.guildId, userId),
         creatorId: userId,
         channelId: session.channelId,
         guildId: session.guildId,
@@ -474,7 +524,7 @@ async function handleClassSelect(interaction) {
     const existing = ev.signups.get(interaction.user.id);
     const before = mainIds(ev);
     const entry = {
-        tag: `<@${interaction.user.id}>`,
+        tag: displayTag(interaction.member || interaction.user, interaction.user.id),
         className: cls ? cls.name : selectedClass,
         emoji: cls ? cls.emoji : '📌',
         role,
@@ -1005,6 +1055,8 @@ client.once(Events.ClientReady, async () => {
     } catch (error) {
         console.error('Fehler beim Registrieren der Slash Commands:', error);
     }
+
+    migrateMentionTags().catch(err => console.error('[Namen] Umstellung alter Einträge fehlgeschlagen:', err.message || err));
 
     setInterval(backgroundTick, 15 * 1000).unref();
     backgroundTick();
