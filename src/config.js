@@ -9,7 +9,7 @@ function intFromEnv(name, fallback) {
     return Number.isFinite(value) && value >= 0 ? value : fallback;
 }
 
-const VERSION = '9.1';
+const VERSION = '9.2';
 const TIMEZONE = 'Europe/Berlin';
 
 // Löschzeit in Minuten nach dem Event-Start
