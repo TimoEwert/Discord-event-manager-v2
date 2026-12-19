@@ -92,3 +92,20 @@ test('Klassenauswahl: Kantor 3x (Support/Heiler/DD), max. 25 Optionen, eindeutig
     assert.equal(new Set(values).size, values.length);
     assert.ok(values.length <= 25);
 });
+
+test('v9.3: Brawler als DD wählbar, neue Instanzen mit vorhandenem Bild, Auswahllisten max. 25', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const { CLASSES, PREDEFINED_GROUP_TITLES, PREDEFINED_RAID_TITLES } = require('../src/config');
+    assert.equal(CLASSES.find(c => c.name === 'Brawler').role, 'dd');
+    const values = buildEventComponents()[0].toJSON().components[0].options.map(o => o.value);
+    assert.ok(values.includes('Brawler'));
+    for (const name of ['Versunkener Lebenstempel', 'Wiege des Nichts']) {
+        for (const mode of ['Erkundung', 'Eroberung']) {
+            const t = PREDEFINED_GROUP_TITLES.find(x => x.value === `${name} ${mode}`);
+            assert.ok(t, `${name} ${mode} fehlt`);
+            assert.ok(fs.existsSync(path.join(__dirname, '..', 'images', path.basename(t.bgImage))), `Bild für ${name} fehlt`);
+        }
+    }
+    assert.ok(PREDEFINED_GROUP_TITLES.length <= 25 && PREDEFINED_RAID_TITLES.length <= 25);
+});
