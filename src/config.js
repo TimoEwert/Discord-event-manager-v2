@@ -9,7 +9,7 @@ function intFromEnv(name, fallback) {
     return Number.isFinite(value) && value >= 0 ? value : fallback;
 }
 
-const VERSION = '9.2';
+const VERSION = '9.3';
 const TIMEZONE = 'Europe/Berlin';
 
 // Löschzeit in Minuten nach dem Event-Start
@@ -46,6 +46,10 @@ const PREDEFINED_GROUP_TITLES = [
     { label: 'Feuertempel (Eroberung)', value: 'Feuertempel Eroberung', description: 'Dungeon Eroberung', emoji: '⚔️', bgImage: img('Feuertempel.jpg') },
     { label: 'Grimmhornhöhle (Erkundung)', value: 'Grimmhornhöhle Erkundung', description: 'Dungeon Erkundung', emoji: '🗺️', bgImage: img('Grimmhornhoehle.jpg') },
     { label: 'Grimmhornhöhle (Eroberung)', value: 'Grimmhornhöhle Eroberung', description: 'Dungeon Eroberung', emoji: '⚔️', bgImage: img('Grimmhornhoehle.jpg') },
+    { label: 'Versunkener Lebenstempel (Erkundung)', value: 'Versunkener Lebenstempel Erkundung', description: 'Dungeon Erkundung', emoji: '🗺️', bgImage: img('Versunkener_Lebenstempel.jpg') },
+    { label: 'Versunkener Lebenstempel (Eroberung)', value: 'Versunkener Lebenstempel Eroberung', description: 'Dungeon Eroberung', emoji: '⚔️', bgImage: img('Versunkener_Lebenstempel.jpg') },
+    { label: 'Wiege des Nichts (Erkundung)', value: 'Wiege des Nichts Erkundung', description: 'Dungeon Erkundung', emoji: '🗺️', bgImage: img('Wiege_des_Nichts.jpg') },
+    { label: 'Wiege des Nichts (Eroberung)', value: 'Wiege des Nichts Eroberung', description: 'Dungeon Eroberung', emoji: '⚔️', bgImage: img('Wiege_des_Nichts.jpg') },
     { label: 'Abyss Raid', value: 'Abyss Raid', description: 'Abyss (Gruppe)', emoji: '🔥', bgImage: img('Abys.jpg') },
     { label: 'Transzendenz', value: 'Transzendenz', description: 'Transzendenz', emoji: '✨', bgImage: img('Transzendenz.jpg') },
     { label: 'Arena', value: 'Arena', description: 'Arena', emoji: '🛡️', bgImage: img('Arena.jpg') },
@@ -78,6 +82,7 @@ const CLASSES = [
     { name: 'Assasine', label: 'Assassine', emoji: '🗡️', role: 'dd' },
     { name: 'Waldläufer', emoji: '🏹', role: 'dd' },
     { name: 'Beschwörer', emoji: '👻', role: 'dd' },
+    { name: 'Brawler', emoji: '👊', role: 'dd' },
     { name: 'Kleriker', emoji: '❤️', role: 'heal' },
     // Kantor ist eigentlich Support, kann aber auch als Heiler oder DD mitlaufen -> Rolle bei der Anmeldung wählbar
     { name: 'Kantor', emoji: '⚜️', role: 'support', altRoles: ['heal', 'dd'] }
